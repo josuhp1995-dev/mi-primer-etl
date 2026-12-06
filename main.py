@@ -36,24 +36,33 @@ CIUDADES = [
 
 
 def extraer_datos():
-    """1. EXTRAER: Trae el clima actual de toda España en una sola llamada a la API."""
+    """1. EXTRAER: Trae el clima actual de cada ciudad (una petición por ciudad)."""
     url = "https://api.open-meteo.com/v1/forecast"
-    params = {
-        "latitude": ",".join(str(c[1]) for c in CIUDADES),
-        "longitude": ",".join(str(c[2]) for c in CIUDADES),
-        # 'current' da el dato en tiempo real (se actualiza cada 15 min)
-        "current": "temperature_2m,wind_speed_10m",
-        "timezone": "auto",  # hora local de cada ciudad (incluye Canarias)
-    }
-    respuesta = requests.get(url, params=params, timeout=30)
+    datos = []
+    sesion = requests.Session()
 
-    if respuesta.status_code == 200:
-        print(f"✅ Datos extraídos con éxito de la API ({len(CIUDADES)} ciudades).")
-        datos = respuesta.json()
-        # Con varias ubicaciones la API devuelve una lista; con una sola, un dict
-        return datos if isinstance(datos, list) else [datos]
-    else:
-        raise Exception(f"❌ Error al consultar la API ({respuesta.status_code})")
+    for nombre, lat, lon in CIUDADES:
+        params = {
+            "latitude": lat,
+            "longitude": lon,
+            # 'current' da el dato en tiempo real (se actualiza cada 15 min)
+            "current": "temperature_2m,wind_speed_10m",
+            "timezone": "auto",  # hora local de cada ciudad (incluye Canarias)
+        }
+        try:
+            respuesta = sesion.get(url, params=params, timeout=30)
+            respuesta.raise_for_status()
+            dato = respuesta.json()
+            dato["ciudad"] = nombre
+            datos.append(dato)
+        except Exception as e:
+            print(f"⚠️ No se pudo obtener {nombre}: {e}")
+
+    if not datos:
+        raise Exception("❌ No se pudo extraer ninguna ciudad de la API")
+
+    print(f"✅ Datos extraídos con éxito de la API ({len(datos)}/{len(CIUDADES)} ciudades).")
+    return datos
 
 
 def transformar_datos(datos_raw):
@@ -61,13 +70,14 @@ def transformar_datos(datos_raw):
     filas = []
     ahora_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
-    # La API devuelve los resultados en el mismo orden que las coordenadas enviadas
-    for (nombre, lat, lon), dato in zip(CIUDADES, datos_raw):
+    coords = {n: (la, lo) for n, la, lo in CIUDADES}
+    for dato in datos_raw:
         actual = dato["current"]
+        nombre = dato["ciudad"]
         filas.append({
             "ciudad": nombre,
-            "latitud": lat,
-            "longitud": lon,
+            "latitud": coords[nombre][0],
+            "longitud": coords[nombre][1],
             "fecha_hora": actual["time"],
             "temperatura_c": actual["temperature_2m"],
             "velocidad_viento_kmh": actual["wind_speed_10m"],
